@@ -1,0 +1,41 @@
+# Dependencias
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# Entorno
+.env
+.env.local
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.claude/
+*.swp
+Thumbs.db
+Desktop.ini
+
+# Build
+dist/
+build/
+*.egg-info/
+
+# Expo local
+mobile/expo-qr.png
+mobile/expo-qr.html
+
+# Backend
+backend/.env
+backend/data/
+backend/uploads/dni/*
+!backend/uploads/dni/.gitkeep
+backend/uploads/avatars/*
+!backend/uploads/avatars/.gitkeep
+
+# Material académico / extracciones locales (no versionar)
+*.docx
+tmp_docx/

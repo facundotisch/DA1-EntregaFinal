@@ -1,5 +1,7 @@
 const db = require('../config/db');
+const crypto = require('crypto');
 const { sendKycApprovedEmail } = require('../services/emailService');
+const { autoUpgradeUserCategory } = require('../services/categoryService');
 
 const listPendingKyc = async (_req, res) => {
   try {
@@ -39,11 +41,36 @@ const reviewKyc = async (req, res) => {
 
     if (admitido === 'si') {
       const [users] = await db.execute(
-        'SELECT email FROM usuarios_app WHERE cliente_id = ?',
+        'SELECT id, email, status FROM usuarios_app WHERE cliente_id = ?',
         [clienteId]
       );
       if (users[0]?.email) {
-        await sendKycApprovedEmail(users[0].email, categoria || 'comun');
+        const user = users[0];
+        if (user.status === 'pending') {
+          // Generar token de activación/clave
+          const token = crypto.randomBytes(32).toString('hex');
+          const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 horas
+
+          await db.execute(
+            'INSERT INTO password_reset_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
+            [user.id, token, expiresAt]
+          );
+
+          try {
+            await sendKycApprovedEmail(user.email, categoria || 'comun', token);
+            console.log(`[admin.reviewKyc] Email de activación enviado a ${user.email}`);
+          } catch (emailErr) {
+            console.error('[admin.reviewKyc][email]', emailErr);
+            const base = process.env.APP_PUBLIC_URL || 'http://localhost:3006';
+            console.log(`\n⚠️  [SMTP ERROR - ENVÍO FALLIDO] Tu configuración de correo falló, pero podés copiar este enlace para activar el usuario:\n👉  ${base}/activar-cuenta/?token=${token}\n`);
+          }
+        } else {
+          try {
+            await sendKycApprovedEmail(user.email, categoria || 'comun');
+          } catch (emailErr) {
+            console.error('[admin.reviewKyc][email]', emailErr);
+          }
+        }
       }
     }
 
@@ -100,7 +127,7 @@ const reviewItem = async (req, res) => {
         motivo_rechazo || null,
         subasta_id || null,
         deposito_ubicacion || null,
-        estado_solicitud === 'aceptado' ? 'si' : 'no',
+        'no',
         req.params.id,
       ]
     );
@@ -147,6 +174,13 @@ const verifyPaymentMethod = async (req, res) => {
       'UPDATE medios_pago SET verificado = ? WHERE id = ?',
       [verificado ? 1 : 0, req.params.id]
     );
+
+    const [rows] = await db.execute('SELECT usuario_id FROM medios_pago WHERE id = ?', [req.params.id]);
+    const userId = rows[0]?.usuario_id;
+    if (userId && verificado) {
+      await autoUpgradeUserCategory(userId);
+    }
+
     return res.json({ message: 'Medio de pago actualizado' });
   } catch (err) {
     console.error('[admin.verifyPaymentMethod]', err);

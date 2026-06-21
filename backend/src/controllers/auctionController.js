@@ -14,6 +14,9 @@ const {
 const { validarMedioParaPuja } = require('../services/paymentRules');
 const { emitAuctionUpdate } = require('../ws/auctionSocket');
 const { getProductPhotos } = require('./itemController');
+const { autoUpgradeUserCategory } = require('../services/categoryService');
+const { runFineJobs } = require('../services/fineService');
+const { cerrarSubastasVencidas } = require('../services/auctionCloseService');
 
 function publicImageUrl(ruta) {
   if (!ruta) return null;
@@ -54,9 +57,12 @@ async function getPiezaActual(subasta) {
   const [rows] = await db.execute(
     `SELECT ic.identificador AS item_id, ic.precioBase, ic.comision, ic.subastado,
             p.identificador AS producto_id, p.titulo, p.descripcionCatalogo,
-            p.descripcionCompleta, p.datos_relevantes
+            p.descripcionCompleta, p.datos_relevantes,
+            p.multipieza, p.cantidad_piezas, p.es_especial,
+            pers.nombre AS duenio_nombre, pers.apellido AS duenio_apellido
      FROM itemsCatalogo ic
      JOIN productos p ON p.identificador = ic.producto
+     LEFT JOIN personas pers ON pers.identificador = p.duenio
      WHERE ic.identificador = ?`,
     [subasta.pieza_actual_id]
   );
@@ -227,6 +233,43 @@ async function buildSubastaDetail(subastaId, usuario) {
     };
   }));
 
+  let subastaNombre = subasta.nombre;
+  const [ownerRows] = await db.execute(
+    `SELECT DISTINCT p.duenio, pers.nombre, pers.apellido
+     FROM catalogos cat
+     JOIN itemsCatalogo ic ON ic.catalogo = cat.identificador
+     JOIN productos p ON p.identificador = ic.producto
+     JOIN personas pers ON pers.identificador = p.duenio
+     WHERE cat.subasta = ?`,
+    [subastaId]
+  );
+  if (ownerRows.length === 1 && catalogoRows.length >= 3) {
+    const owner = ownerRows[0];
+    subastaNombre = `Colección — ${owner.nombre} ${owner.apellido || ''}`.trim();
+  }
+
+  let historialPujas = [];
+  if (pieza) {
+    const [pujasRows] = await db.execute(
+      `SELECT p.identificador AS id, p.importe, p.creado_en,
+              pers.nombre, pers.apellido
+       FROM pujos p
+       JOIN asistentes a ON a.identificador = p.asistente
+       JOIN clientes c ON c.identificador = a.cliente
+       JOIN personas pers ON pers.identificador = c.identificador
+       WHERE p.item = ?
+       ORDER BY p.creado_en DESC`,
+      [pieza.item_id]
+    );
+    historialPujas = pujasRows.map(row => ({
+      id: row.id,
+      monto: Number(row.importe),
+      fecha: row.creado_en,
+      nombre: row.nombre,
+      apellido: row.apellido,
+    }));
+  }
+
   const piezaFotos = pieza?.producto_id ? await getProductPhotos(pieza.producto_id) : [];
   const disponibilidad = evaluarDisponibilidad(subasta, catalogo, pieza);
   const accesoFinal = aplicarDisponibilidad(acceso, disponibilidad);
@@ -243,7 +286,8 @@ async function buildSubastaDetail(subastaId, usuario) {
 
   return {
     id: subasta.identificador,
-    titulo: pieza?.titulo || subasta.nombre || `Subasta #${subasta.identificador}`,
+    titulo: pieza?.titulo || subastaNombre || `Subasta #${subasta.identificador}`,
+    nombre: subastaNombre,
     categoria: CATEGORIA_LABELS[subasta.categoria] || subasta.categoria,
     categoria_codigo: subasta.categoria,
     moneda: subasta.moneda,
@@ -263,6 +307,7 @@ async function buildSubastaDetail(subastaId, usuario) {
     comision: pieza?.comision || 0,
     puja_lider: pujaLider,
     imagen_url: piezaFotos[0]?.url || catalogo[0]?.imagen_url || publicImageUrl(`uploads/demo/auction-${subastaId}.webp`),
+    historial_pujas: historialPujas,
     pieza_actual: pieza
       ? {
           id: pieza.item_id,
@@ -274,6 +319,12 @@ async function buildSubastaDetail(subastaId, usuario) {
           precio_base: pieza.precioBase,
           imagen_url: piezaFotos[0]?.url || null,
           fotos: piezaFotos,
+          multipieza: pieza.multipieza === 1,
+          cantidad_piezas: pieza.cantidad_piezas,
+          es_especial: pieza.es_especial === 1,
+          duenio_actual: pieza.duenio_nombre
+            ? `${pieza.duenio_nombre} ${pieza.duenio_apellido || ''}`.trim()
+            : 'Desconocido',
         }
       : null,
     catalogo,
@@ -285,6 +336,8 @@ async function buildSubastaDetail(subastaId, usuario) {
 
 const list = async (req, res) => {
   try {
+    await runFineJobs();
+    await cerrarSubastasVencidas();
     const usuario = req.user ? await getUsuarioConCliente(req.user.id) : null;
 
     const [rows] = await db.execute(
@@ -318,6 +371,8 @@ const categories = async (_req, res) => {
 
 const getById = async (req, res) => {
   try {
+    await runFineJobs();
+    await cerrarSubastasVencidas();
     const usuario = req.user ? await getUsuarioConCliente(req.user.id) : null;
     const detail = await buildSubastaDetail(req.params.id, usuario);
     if (!detail) {
@@ -335,10 +390,13 @@ const getItem = async (req, res) => {
     const [rows] = await db.execute(
       `SELECT ic.identificador AS id, ic.precioBase, ic.comision,
               p.titulo, p.descripcionCatalogo, p.descripcionCompleta,
-              p.historia, p.datos_relevantes, cat.subasta AS subasta_id
+              p.historia, p.datos_relevantes, cat.subasta AS subasta_id,
+              p.multipieza, p.cantidad_piezas, p.es_especial,
+              pers.nombre AS duenio_nombre, pers.apellido AS duenio_apellido
        FROM itemsCatalogo ic
        JOIN productos p ON p.identificador = ic.producto
        JOIN catalogos cat ON cat.identificador = ic.catalogo
+       LEFT JOIN personas pers ON pers.identificador = p.duenio
        WHERE ic.identificador = ? AND cat.subasta = ?`,
       [req.params.itemId, req.params.id]
     );
@@ -357,6 +415,10 @@ const getItem = async (req, res) => {
       ? await getProductPhotos(productoRow[0].producto)
       : [];
 
+    const duenioActual = item.duenio_nombre
+      ? `${item.duenio_nombre} ${item.duenio_apellido || ''}`.trim()
+      : 'Desconocido';
+
     return res.json({
       id: item.id,
       subasta_id: item.subasta_id,
@@ -369,6 +431,10 @@ const getItem = async (req, res) => {
       precio_base: item.precioBase,
       comision: item.comision,
       precio_actual: mejor ? Number(mejor.importe) : Number(item.precioBase),
+      duenio_actual: duenioActual,
+      multipieza: item.multipieza === 1,
+      cantidad_piezas: item.cantidad_piezas,
+      es_especial: item.es_especial === 1,
       fotos,
     });
   } catch (err) {
@@ -455,6 +521,8 @@ const join = async (req, res) => {
 
 const getLive = async (req, res) => {
   try {
+    await runFineJobs();
+    await cerrarSubastasVencidas();
     const usuario = req.user ? await getUsuarioConCliente(req.user.id) : null;
     const detail = await buildSubastaDetail(req.params.id, usuario);
     if (!detail) {
@@ -502,6 +570,7 @@ const placeBid = async (req, res) => {
       precioBase: pieza.precioBase,
       mejorOferta,
       categoriaSubasta: subasta.categoria,
+      categoriaUsuario: usuario.categoria,
     });
 
     if (!validacion.ok) {
@@ -544,6 +613,8 @@ const placeBid = async (req, res) => {
       'INSERT INTO pujos (asistente, item, importe) VALUES (?, ?, ?)',
       [asistenteId, itemId, Number(monto)]
     );
+
+    await autoUpgradeUserCategory(req.user.id);
 
     const detail = await buildSubastaDetail(subastaId, usuario);
     emitAuctionUpdate(subastaId, detail);

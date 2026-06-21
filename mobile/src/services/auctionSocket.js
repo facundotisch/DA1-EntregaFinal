@@ -13,15 +13,16 @@ export function getAuctionSocket() {
   return socket;
 }
 
-export function joinAuctionRoom(auctionId, onUpdate) {
+export function joinAuctionRoom(params, onUpdate) {
   const s = getAuctionSocket();
   const roomHandler = (payload) => onUpdate?.(payload);
 
-  s.emit('join_auction', auctionId);
+  const payload = typeof params === 'object' ? params : { auctionId: params };
+  s.emit('join_auction', payload);
   s.on('auction_update', roomHandler);
 
   return () => {
-    s.emit('leave_auction', auctionId);
+    s.emit('leave_auction', payload);
     s.off('auction_update', roomHandler);
   };
 }

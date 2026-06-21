@@ -34,7 +34,7 @@ function incrementoMaximo(precioBase, mejorOferta) {
   return Math.floor(mejor + base * 0.2);
 }
 
-function validarPuja({ monto, precioBase, mejorOferta, categoriaSubasta }) {
+function validarPuja({ monto, precioBase, mejorOferta, categoriaSubasta, categoriaUsuario }) {
   const value = Number(monto);
   if (!Number.isFinite(value) || value <= 0) {
     return { ok: false, message: 'El monto de la puja es inválido' };
@@ -42,9 +42,10 @@ function validarPuja({ monto, precioBase, mejorOferta, categoriaSubasta }) {
 
   const base = Number(precioBase) || 0;
   const mejor = Number(mejorOferta) || base;
-  const cat = String(categoriaSubasta || '').toLowerCase();
+  const catSub = String(categoriaSubasta || '').toLowerCase();
+  const catUsr = String(categoriaUsuario || '').toLowerCase();
 
-  if (cat === 'oro' || cat === 'platino') {
+  if (catSub === 'oro' || catSub === 'platino' || catUsr === 'oro' || catUsr === 'platino') {
     if (value <= mejor) {
       return { ok: false, message: `La puja debe ser mayor a ${mejor}` };
     }

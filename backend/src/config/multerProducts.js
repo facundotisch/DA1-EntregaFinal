@@ -20,15 +20,21 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (_req, file, cb) => {
-  const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+  const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
   if (allowed.includes(file.mimetype)) cb(null, true);
-  else cb(new Error('Solo se permiten imágenes JPG, PNG o WEBP'), false);
+  else cb(new Error('Solo se permiten imágenes (JPG, PNG, WEBP) o documentos PDF'), false);
 };
 
 const uploadProductPhotos = multer({
   storage,
   fileFilter,
-  limits: { fileSize: MAX_MB * 1024 * 1024, files: MAX_PHOTOS },
-}).array('photos', MAX_PHOTOS);
+  limits: {
+    fileSize: MAX_MB * 1024 * 1024,
+    files: 20,
+  },
+}).fields([
+  { name: 'photos', maxCount: 15 },
+  { name: 'documento_origen', maxCount: 5 },
+]);
 
 module.exports = { uploadProductPhotos, MAX_PHOTOS, UPLOAD_DIR };

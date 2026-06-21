@@ -77,9 +77,9 @@ export function ActivitiesScreen({ navigation }) {
         data={items}
         keyExtractor={(item) => String(item.id)}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
-        ListHeaderComponent={
+        ListFooterComponent={
           stats ? (
-            <View>
+            <View style={styles.footerContainer}>
               <View style={styles.statsGrid}>
                 <StatCard icon="event" label="Asistidas" value={String(stats.subastas_asistidas || 0)} color={colors.brown} />
                 <StatCard icon="emoji-events" label="Ganadas" value={String(stats.ganadas || 0)} color={colors.teal} />
@@ -98,13 +98,34 @@ export function ActivitiesScreen({ navigation }) {
         }
         renderItem={({ item }) => {
           const status = statusLabels[item.estado_puja] || statusLabels.superada;
+          const isWon = item.estado_puja === 'ganada';
           return (
-            <ListTile
-              title={item.titulo}
-              subtitle={`${status.text} · Mi puja: ${formatCurrency(item.mi_puja || 0)} · Actual: ${formatCurrency(item.precio_actual)}`}
-              icon={status.icon}
-              iconColor={status.color}
-            />
+            <Surface style={styles.card}>
+              <View style={styles.cardHeader}>
+                <View style={[styles.iconWrapper, { backgroundColor: `${status.color}15` }]}>
+                  <MaterialIcons name={status.icon} size={24} color={status.color} />
+                </View>
+                <View style={styles.cardText}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>{item.titulo}</Text>
+                  <Text style={styles.cardSubtitle}>
+                    {status.text} · Mi puja: {formatCurrency(item.mi_puja || 0)} · Actual: {formatCurrency(item.precio_actual)}
+                  </Text>
+                </View>
+              </View>
+              {isWon ? (
+                <Button
+                  title="Completar entrega y pago"
+                  onPress={() => {
+                    navigation.navigate('WonAuction', {
+                      auctionId: item.subasta_id,
+                      monto: item.mi_puja,
+                      itemId: item.item_id,
+                    });
+                  }}
+                  style={styles.cardButton}
+                />
+              ) : null}
+            </Surface>
           );
         }}
       />
@@ -115,6 +136,7 @@ export function ActivitiesScreen({ navigation }) {
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   list: { padding: spacing.lg },
+  footerContainer: { marginTop: spacing.lg },
   statsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -123,4 +145,36 @@ const styles = StyleSheet.create({
   },
   emptyCard: { alignItems: 'center', gap: spacing.sm, marginTop: spacing.xl },
   empty: { ...typography.captionMd, textAlign: 'center' },
+  card: {
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    gap: spacing.xs,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  iconWrapper: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  cardText: {
+    flex: 1,
+  },
+  cardTitle: {
+    ...typography.bodyBold,
+    color: colors.text,
+  },
+  cardSubtitle: {
+    ...typography.captionMd,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  cardButton: {
+    marginTop: spacing.sm,
+  },
 });

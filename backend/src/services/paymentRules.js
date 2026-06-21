@@ -28,6 +28,10 @@ async function validarMedioParaPuja(usuarioId, montoPuja, monedaSubasta) {
     return { ok: false, message: 'Definí una forma de pago predeterminada en tu perfil' };
   }
 
+  if (medio.verificado !== 1) {
+    return { ok: false, message: 'Tu medio de pago predeterminado aún no fue verificado por la empresa' };
+  }
+
   if (medio.currency !== monedaSubasta) {
     return {
       ok: false,

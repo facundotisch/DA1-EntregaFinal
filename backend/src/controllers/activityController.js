@@ -1,9 +1,13 @@
 const db = require('../config/db');
 const { requireCliente } = require('../utils/userContext');
 const { CATEGORIA_LABELS } = require('../utils/auctions');
+const { runFineJobs } = require('../services/fineService');
+const { cerrarSubastasVencidas } = require('../services/auctionCloseService');
 
 const list = async (req, res) => {
   try {
+    await runFineJobs();
+    await cerrarSubastasVencidas();
     const usuario = await requireCliente(req.user.id);
 
     const [rows] = await db.execute(

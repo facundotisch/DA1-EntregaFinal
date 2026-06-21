@@ -8,6 +8,9 @@ const {
 const router = Router();
 
 // Middleware reutilizable para manejar errores de validación
+const upload = require('../config/multer');
+
+// Middleware reutilizable para manejar errores de validación
 const validate = (req, res, next) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -21,13 +24,23 @@ const validate = (req, res, next) => {
  */
 router.post(
   '/register',
+  upload.fields([
+    { name: 'dni_front', maxCount: 1 },
+    { name: 'dni_back',  maxCount: 1 },
+  ]),
   [
     body('email')
       .isEmail().withMessage('Email inválido')
       .normalizeEmail(),
-    body('password')
-      .isLength({ min: 8 }).withMessage('La contraseña debe tener al menos 8 caracteres')
-      .matches(/\d/).withMessage('La contraseña debe contener al menos un número'),
+    body('first_name')
+      .trim()
+      .notEmpty().withMessage('Nombre es requerido'),
+    body('last_name')
+      .trim()
+      .notEmpty().withMessage('Apellido es requerido'),
+    body('legal_address')
+      .trim()
+      .notEmpty().withMessage('Domicilio legal es requerido'),
   ],
   validate,
   register

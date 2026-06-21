@@ -22,7 +22,10 @@ const { startScheduler } = require('./jobs/scheduler');
 function createApp() {
   const app = express();
 
-  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+  }));
 
   const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(',').map((o) => o.trim()).filter(Boolean);
   const corsOrigin = allowedOrigins?.includes('*') ? true : (allowedOrigins?.length ? allowedOrigins : true);
@@ -35,9 +38,17 @@ function createApp() {
 
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
+  const noCache = (req, res, next) => {
+    res.setHeader('Surrogate-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  };
+
   app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
-  app.use('/empleado', express.static(path.join(__dirname, '../public/empleado')));
-  app.use('/reset', express.static(path.join(__dirname, '../public/reset')));
+  app.use('/empleado', noCache, express.static(path.join(__dirname, '../public/empleado')));
+  app.use('/activar-cuenta', noCache, express.static(path.join(__dirname, '../public/activar-cuenta')));
 
   app.use('/auth', authRoutes);
   app.use('/users', userRoutes);
@@ -64,6 +75,13 @@ function createApp() {
 
   app.use((err, _req, res, _next) => {
     console.error('[unhandled error]', err);
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      const maxMb = process.env.MAX_FILE_SIZE_MB || '25';
+      return res.status(422).json({ message: `Una o más fotos superan el límite de ${maxMb}MB.` });
+    }
+    if (err.code === 'LIMIT_FILE_COUNT') {
+      return res.status(422).json({ message: 'Se superó el límite de cantidad de archivos permitidos.' });
+    }
     if (err.message?.includes('Solo se permiten imágenes')) {
       return res.status(422).json({ message: err.message });
     }
@@ -86,7 +104,7 @@ function startServer() {
   });
   initAuctionSocket(io);
 
-  server.listen(PORT, () => {
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀  Servidor corriendo en http://localhost:${PORT}`);
     console.log(`🔌  WebSocket activo en el mismo puerto`);
     startScheduler();

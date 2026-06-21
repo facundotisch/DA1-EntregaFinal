@@ -1,4 +1,4 @@
-============================================================
+-- ============================================================
 --  Loté – Schema MySQL
 --  Ejecutar con: npm run setup:db  (recrea la base desde cero)
 -- ============================================================
@@ -140,6 +140,10 @@ CREATE TABLE IF NOT EXISTS productos (
   seguro                VARCHAR(30) NULL,
   subasta_asignada_id   INT NULL,
   deposito_ubicacion    VARCHAR(350) NULL,
+  documento_origen      VARCHAR(512) NULL,
+  multipieza            TINYINT(1) DEFAULT 0,
+  cantidad_piezas       INT DEFAULT 1,
+  es_especial           TINYINT(1) DEFAULT 0,
   PRIMARY KEY (identificador),
   CONSTRAINT fk_productos_empleados FOREIGN KEY (revisor) REFERENCES empleados (identificador),
   CONSTRAINT fk_productos_duenios FOREIGN KEY (duenio) REFERENCES duenios (identificador),

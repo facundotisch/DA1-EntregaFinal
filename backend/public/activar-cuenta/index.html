@@ -22,13 +22,13 @@
 <body>
   <div class="card">
     <h1>Restablecer contraseña</h1>
-    <p>Elegí una contraseña nueva para tu cuenta Loté (mínimo 8 caracteres).</p>
-    <form id="form">
+    <p>Elegí una contraseña nueva para tu cuenta Loté (mínimo 8 caracteres y al menos un número).</p>
+    <form id="form" onsubmit="handleResetPassword(event); return false;">
       <label for="password">Nueva contraseña</label>
       <input id="password" type="password" minlength="8" required />
       <label for="password2">Confirmar contraseña</label>
       <input id="password2" type="password" minlength="8" required />
-      <button type="submit">Guardar contraseña</button>
+      <button id="submitBtn" type="submit">Guardar contraseña</button>
     </form>
     <div id="msg" class="msg"></div>
     <p class="hint">Después volvé a la app mobile e iniciá sesión con la nueva clave.</p>
@@ -37,14 +37,16 @@
     const params = new URLSearchParams(window.location.search);
     const token = params.get('token');
     const msg = document.getElementById('msg');
+    const submitBtn = document.getElementById('submitBtn');
 
     if (!token) {
       msg.textContent = 'Enlace inválido: falta el token. Pedí un nuevo reset desde la app.';
       msg.className = 'msg error';
+      submitBtn.disabled = true;
     }
 
-    document.getElementById('form').addEventListener('submit', async (e) => {
-      e.preventDefault();
+    async function handleResetPassword(e) {
+      if (e) e.preventDefault();
       const p1 = document.getElementById('password').value;
       const p2 = document.getElementById('password2').value;
       if (p1 !== p2) {
@@ -53,21 +55,36 @@
         return;
       }
       try {
-        const res = await fetch(`${window.location.origin}/auth/reset-password`, {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Guardando...';
+
+        const apiBase = (window.location.origin === 'null' || window.location.protocol === 'file:' || window.location.port !== '3006')
+          ? 'http://localhost:3006'
+          : window.location.origin;
+
+        const res = await fetch(`${apiBase}/auth/reset-password`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token, new_password: p1 }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || 'No se pudo restablecer');
+        if (!res.ok) {
+          if (data.errors && Array.isArray(data.errors)) {
+            const errMsgs = data.errors.map(err => err.msg).join('; ');
+            throw new Error(errMsgs);
+          }
+          throw new Error(data.message || 'No se pudo restablecer');
+        }
         msg.textContent = data.message || 'Contraseña actualizada. Ya podés ingresar en la app.';
         msg.className = 'msg ok';
-        e.target.querySelector('button').disabled = true;
+        submitBtn.textContent = 'Contraseña guardada';
       } catch (err) {
         msg.textContent = err.message;
         msg.className = 'msg error';
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Guardar contraseña';
       }
-    });
+    }
   </script>
 </body>
 </html>

@@ -25,7 +25,7 @@
       "expo-font"
     ],
     "extra": {
-      "apiUrl": "http://172.20.10.12:3006"
+      "apiUrl": ""
     }
   }
 }

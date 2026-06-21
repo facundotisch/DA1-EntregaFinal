@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, Pressable, Image } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, Pressable, Image, Linking } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { getPieceImageSource } from '../../assets/auctionImages';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -156,6 +156,30 @@ export function AuctionCatalogScreen({ route, navigation }) {
               />
             </Surface>
 
+            {!isGuest && kycOk && auction.streaming_url ? (
+              <Surface style={styles.streamingCard}>
+                <View style={styles.streamingRow}>
+                  <MaterialIcons name="live-tv" size={24} color={colors.error} />
+                  <View style={styles.streamingText}>
+                    <Text style={styles.streamingTitle}>Transmisión en Vivo</Text>
+                    <Text style={styles.streamingSubtitle}>Accedé al servicio de streaming externo de la empresa</Text>
+                  </View>
+                </View>
+                <Button
+                  title="Ver transmisión"
+                  onPress={() => {
+                    Linking.openURL(auction.streaming_url).catch((err) =>
+                      showDialog({
+                        title: 'Error',
+                        message: 'No se pudo abrir el streaming: ' + err.message,
+                        variant: 'error',
+                      })
+                    );
+                  }}
+                />
+              </Surface>
+            ) : null}
+
             <View style={styles.catalogHeader}>
               <Text style={styles.catalogTitle}>
                 Piezas de esta subasta ({catalogo.length})
@@ -256,4 +280,29 @@ const styles = StyleSheet.create({
   pieceTitle: { ...typography.bodyBold, marginTop: 2 },
   pieceDesc: { ...typography.captionMd, marginTop: 2 },
   piecePrice: { ...typography.label, color: colors.ochre, marginTop: 4 },
+  streamingCard: {
+    backgroundColor: `${colors.error}05`,
+    borderColor: `${colors.error}22`,
+    borderWidth: 1,
+    padding: spacing.md,
+    borderRadius: 12,
+    marginBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  streamingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  streamingText: {
+    flex: 1,
+  },
+  streamingTitle: {
+    ...typography.bodyBold,
+    color: colors.error,
+  },
+  streamingSubtitle: {
+    ...typography.captionMd,
+    color: colors.textMuted,
+  },
 });

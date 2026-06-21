@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { ScreenHeader } from '../../components/layout/ScreenHeader';
 import { ScreenLayout } from '../../components/layout/ScreenLayout';
@@ -7,22 +7,17 @@ import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { spacing, typography, colors } from '../../theme';
 import { getEmailValidationError } from '../../utils/validation';
-import { register, submitKyc } from '../../services/loteApi';
+import { register } from '../../services/loteApi';
 import { ApiError } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../context/DialogContext';
 
 export function RegisterStep2Screen({ navigation }) {
-  const { registerDraft, setRegisterDraft, setPendingPaymentSetup } = useAuth();
+  const { registerDraft, setRegisterDraft } = useAuth();
   const { showDialog } = useDialog();
   const [email, setEmail] = useState(registerDraft.email || '');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
-
-  const passwordRef = useRef(null);
-  const confirmPasswordRef = useRef(null);
 
   function validateFields() {
     const fieldErrors = {};
@@ -32,20 +27,6 @@ export function RegisterStep2Screen({ navigation }) {
       fieldErrors.email = 'El email es obligatorio';
     } else if (getEmailValidationError(trimmedEmail)) {
       fieldErrors.email = 'El email no es válido';
-    }
-
-    if (!password) {
-      fieldErrors.password = 'La contraseña es obligatoria';
-    } else if (password.length < 8) {
-      fieldErrors.password = 'Mín. 8 caracteres';
-    } else if (!/\d/.test(password)) {
-      fieldErrors.password = 'Debe contener al menos un número';
-    }
-
-    if (!confirmPassword) {
-      fieldErrors.confirmPassword = 'Confirmá tu contraseña';
-    } else if (password !== confirmPassword) {
-      fieldErrors.confirmPassword = 'Las contraseñas no coinciden';
     }
 
     return fieldErrors;
@@ -58,9 +39,8 @@ export function RegisterStep2Screen({ navigation }) {
 
     setLoading(true);
     try {
-      await register(email.trim(), password);
-
-      await submitKyc({
+      await register({
+        email: email.trim(),
         first_name: registerDraft.nombre,
         last_name: registerDraft.apellido,
         legal_address: registerDraft.domicilio,
@@ -70,20 +50,19 @@ export function RegisterStep2Screen({ navigation }) {
       });
 
       setRegisterDraft({});
-      setPendingPaymentSetup(true);
       showDialog({
         title: 'Registro enviado',
         message:
-          'Tu identidad quedó en revisión. Un empleado te habilitará en hasta 24 h. Ahora agregá al menos un medio de pago.',
+          'Tu solicitud de registro y fotos de DNI quedaron en revisión por la empresa. Recibirás una notificación cuando seas admitido.',
         variant: 'success',
         buttons: [
           {
-            text: 'Continuar',
+            text: 'Entendido',
             style: 'primary',
             onPress: () => {
               navigation.reset({
                 index: 0,
-                routes: [{ name: 'PaymentMethods', params: { fromRegistration: true } }],
+                routes: [{ name: 'Login' }],
               });
             },
           },
@@ -94,7 +73,6 @@ export function RegisterStep2Screen({ navigation }) {
         setErrors({ email: 'Ya existe una cuenta con ese email' });
       } else if (error instanceof ApiError && error.errors) {
         const mapped = {};
-        if (error.errors.password) mapped.password = error.errors.password;
         if (error.errors.email) mapped.email = error.errors.email;
         if (Object.keys(mapped).length) setErrors(mapped);
         else showDialog({ title: 'Error', message: error.message, variant: 'error' });
@@ -116,7 +94,7 @@ export function RegisterStep2Screen({ navigation }) {
       <FormScreen contentContainerStyle={styles.container}>
         <Text style={styles.intro}>Completá tu registro</Text>
         <Text style={styles.hint}>
-          Ingresá tu email y creá una contraseña segura para tu cuenta.
+          Ingresá tu email para completar la solicitud de registro.
         </Text>
 
         <Input
@@ -136,54 +114,16 @@ export function RegisterStep2Screen({ navigation }) {
           keyboardType="email-address"
           autoCapitalize="none"
           error={errors.email}
-          nextInputRef={passwordRef}
-        />
-
-        <Input
-          ref={passwordRef}
-          label="Contraseña"
-          value={password}
-          onChangeText={(value) => {
-            setPassword(value);
-            if (errors.password) {
-              setErrors((prev) => {
-                const next = { ...prev };
-                delete next.password;
-                return next;
-              });
-            }
-          }}
-          placeholder="Mín. 8 caracteres y un número"
-          secureTextEntry
-          error={errors.password}
-          nextInputRef={confirmPasswordRef}
-        />
-
-        <Input
-          ref={confirmPasswordRef}
-          label="Confirmar contraseña"
-          value={confirmPassword}
-          onChangeText={(value) => {
-            setConfirmPassword(value);
-            if (errors.confirmPassword) {
-              setErrors((prev) => {
-                const next = { ...prev };
-                delete next.confirmPassword;
-                return next;
-              });
-            }
-          }}
-          placeholder="Reingresá tu contraseña"
-          secureTextEntry
-          error={errors.confirmPassword}
           onSubmitEditing={handleRegister}
         />
 
-        <View style={styles.note}>
-          <Text style={styles.noteText}>Deberás registrar un medio de pago para participar en las subastas.</Text>
-        </View>
+        <Button title="Enviar solicitud" onPress={handleRegister} loading={loading} />
 
-        <Button title="Guardar y continuar" onPress={handleRegister} loading={loading} />
+        <View style={styles.note}>
+          <Text style={styles.noteText}>
+            Una vez aprobado por correo, podrás definir tu contraseña de ingreso y registrar tus medios de pago.
+          </Text>
+        </View>
       </FormScreen>
     </ScreenLayout>
   );
@@ -201,3 +141,4 @@ const styles = StyleSheet.create({
   },
   noteText: { ...typography.captionMd, lineHeight: 20 },
 });
+

@@ -46,10 +46,11 @@ const list = async (req, res) => {
     const [rows] = await db.execute(
       `SELECT p.identificador AS id, p.titulo, p.descripcionCatalogo AS descripcion,
               p.estado_solicitud, p.motivo_rechazo, p.subasta_asignada_id,
-              p.deposito_ubicacion, p.seguro,
+              p.deposito_ubicacion, p.seguro, p.disponible,
+              p.documento_origen, p.multipieza, p.cantidad_piezas, p.es_especial,
               s.nombre AS subasta_nombre, s.fecha AS subasta_fecha, s.hora AS subasta_hora,
               s.ubicacion AS subasta_ubicacion,
-              ic.precioBase, ic.comision
+              ic.precioBase, ic.comision, ic.subastado
        FROM productos p
        LEFT JOIN subastas s ON s.identificador = p.subasta_asignada_id
        LEFT JOIN itemsCatalogo ic ON ic.producto = p.identificador
@@ -64,9 +65,15 @@ const list = async (req, res) => {
       descripcion: row.descripcion,
       categoria: 'General',
       estado: ESTADO_MAP[row.estado_solicitud] || row.estado_solicitud,
+      disponible: row.disponible,
       motivo_rechazo: row.motivo_rechazo,
       deposito_ubicacion: row.deposito_ubicacion,
       seguro: row.seguro,
+      documento_origen: row.documento_origen,
+      multipieza: row.multipieza === 1,
+      cantidad_piezas: row.cantidad_piezas,
+      es_especial: row.es_especial === 1,
+      vendido: row.subastado === 'si',
       fotos: await getProductPhotos(row.id),
       subasta: row.subasta_asignada_id
         ? {
@@ -97,13 +104,24 @@ const create = async (req, res) => {
     datos_relevantes,
     categoria,
     declaracion_legal,
+    clausula_rechazo,
+    multipieza,
+    cantidad_piezas,
+    es_especial,
   } = req.body;
 
   if (declaracion_legal === 'false' || declaracion_legal === false) {
     return res.status(422).json({ message: 'Debés aceptar la declaración legal' });
   }
 
-  const photos = req.files || [];
+  if (clausula_rechazo === 'false' || clausula_rechazo === false) {
+    return res.status(422).json({ message: 'Debés aceptar la cláusula de devolución con cargo en caso de rechazo' });
+  }
+
+  const files = req.files || {};
+  const photos = files.photos || [];
+  const docFiles = files.documento_origen || [];
+
   if (photos.length < MAX_PHOTOS) {
     return res.status(422).json({
       message: `Debés subir al menos ${MAX_PHOTOS} fotos del artículo`,
@@ -126,12 +144,17 @@ const create = async (req, res) => {
     const descripcionCatalogo = (descripcion || titulo || '').slice(0, 500);
     const descripcionCompleta = (descripcion || titulo || 'Sin descripción').slice(0, 300);
 
+    const docRuta = docFiles[0] ? `uploads/products/${docFiles[0].filename}` : null;
+    const isMultipieza = multipieza === 'true' || multipieza === true || Number(multipieza) === 1 ? 1 : 0;
+    const cantPiezas = parseInt(cantidad_piezas, 10) || 1;
+    const isEspecial = es_especial === 'true' || es_especial === true || Number(es_especial) === 1 ? 1 : 0;
+
     const [result] = await conn.execute(
       `INSERT INTO productos (
          titulo, fecha, disponible, descripcionCatalogo, descripcionCompleta,
          historia, datos_relevantes, estado_solicitud, declaracion_legal,
-         revisor, duenio
-       ) VALUES (?, CURDATE(), 'no', ?, ?, ?, ?, 'en_revision', 1, ?, ?)`,
+         revisor, duenio, documento_origen, multipieza, cantidad_piezas, es_especial
+       ) VALUES (?, CURDATE(), 'no', ?, ?, ?, ?, 'en_revision', 1, ?, ?, ?, ?, ?, ?)`,
       [
         titulo || descripcionCatalogo,
         descripcionCatalogo,
@@ -140,6 +163,10 @@ const create = async (req, res) => {
         datos_relevantes || categoria || null,
         revisor[0]?.identificador || 1,
         duenioId,
+        docRuta,
+        isMultipieza,
+        cantPiezas,
+        isEspecial,
       ]
     );
 
@@ -173,6 +200,7 @@ const getTracking = async (req, res) => {
     const usuario = await requireCliente(req.user.id);
     const [rows] = await db.execute(
       `SELECT p.identificador AS id, p.titulo, p.deposito_ubicacion, p.seguro,
+              p.estado_solicitud,
               sg.compania, sg.importe AS seguro_importe, sg.nroPoliza
        FROM productos p
        LEFT JOIN seguros sg ON sg.nroPoliza = p.seguro
@@ -185,10 +213,14 @@ const getTracking = async (req, res) => {
     }
 
     const item = rows[0];
+    const ubicacion = item.estado_solicitud === 'en_revision'
+      ? 'Pendiente de envío físico para inspección. Dirección: Av. Alvear 1200, CABA'
+      : (item.deposito_ubicacion || 'Depósito central Loté — pendiente de asignación');
+
     return res.json({
       id: item.id,
       titulo: item.titulo,
-      ubicacion_deposito: item.deposito_ubicacion || 'Depósito central Loté — pendiente de asignación',
+      ubicacion_deposito: ubicacion,
       seguro: item.seguro
         ? {
             poliza: item.nroPoliza,

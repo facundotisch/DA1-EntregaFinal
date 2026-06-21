@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, Image, Pressable, ActivityIndicator } from 'react-native';
+import { Input } from '../../components/ui/Input';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useNavigation } from '@react-navigation/native';
@@ -12,7 +13,7 @@ import { colors, spacing, typography } from '../../theme';
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../context/DialogContext';
 import { disconnectSocket } from '../../services/auctionSocket';
-import { updateProfile, uploadAvatar, resolveMediaUrl } from '../../services/loteApi';
+import { fetchPaymentMethods, updateProfile, uploadAvatar, resolveMediaUrl } from '../../services/loteApi';
 import { ApiError } from '../../services/api';
 import { KycStatusBanner } from '../../components/auth/KycStatusBanner';
 import { PaymentDefaultBanner } from '../../components/auth/PaymentDefaultBanner';
@@ -43,8 +44,41 @@ export function ProfileScreen() {
   const { showDialog } = useDialog();
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [togglingNotif, setTogglingNotif] = useState(false);
+  const [defaultPaymentLabel, setDefaultPaymentLabel] = useState('Ninguno');
+  const [cuentaCobro, setCuentaCobro] = useState(user?.cuenta_cobro || '');
+  const [updatingCuenta, setUpdatingCuenta] = useState(false);
 
   useProfileSync();
+
+  useEffect(() => {
+    if (isGuest || !user?.id) return;
+    (async () => {
+      try {
+        const methods = await fetchPaymentMethods();
+        const found = methods.find(m => Number(m.id) === Number(user.medio_pago_default_id));
+        setDefaultPaymentLabel(found ? found.label : 'Ninguno');
+      } catch {
+        setDefaultPaymentLabel('Ninguno');
+      }
+    })();
+  }, [user?.medio_pago_default_id, isGuest]);
+
+  async function handleSaveCuentaCobro() {
+    setUpdatingCuenta(true);
+    try {
+      const updated = await updateProfile({ cuenta_cobro: cuentaCobro });
+      setUser(updated);
+      showDialog({ title: 'Listo', message: 'Cuenta de cobro actualizada.', variant: 'success' });
+    } catch (error) {
+      showDialog({
+        title: 'Error',
+        message: error instanceof ApiError ? error.message : 'No se pudo actualizar',
+        variant: 'error',
+      });
+    } finally {
+      setUpdatingCuenta(false);
+    }
+  }
 
   if (isGuest) {
     return <GuestProfile />;
@@ -163,7 +197,7 @@ export function ProfileScreen() {
 
         <ListTile
           title="Medios de pago"
-          subtitle="Gestioná tus formas de pago"
+          subtitle={`Predeterminado: ${defaultPaymentLabel}`}
           icon="credit-card"
           onPress={() => navigation.navigate('PaymentMethods')}
         />
@@ -173,6 +207,24 @@ export function ProfileScreen() {
           icon="warning"
           onPress={() => navigation.navigate('Fines')}
         />
+
+        <Surface style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Cobros</Text>
+          <Input
+            label="Cuenta de cobro (CBU/Alias)"
+            value={cuentaCobro}
+            onChangeText={setCuentaCobro}
+            placeholder="Ingresá tu CBU o Alias"
+            onSubmitEditing={handleSaveCuentaCobro}
+          />
+          <Button
+            title="Guardar cuenta de cobro"
+            variant="outline"
+            onPress={handleSaveCuentaCobro}
+            loading={updatingCuenta}
+          />
+        </Surface>
+
         <ListTile
           title="Notificaciones"
           subtitle={
@@ -214,4 +266,6 @@ const styles = StyleSheet.create({
   meta: { ...typography.captionMd, color: colors.teal, textAlign: 'center', marginTop: spacing.sm },
   logout: { marginTop: spacing.lg },
   gap: { marginTop: spacing.sm },
+  sectionCard: { marginTop: spacing.md, gap: spacing.sm },
+  sectionTitle: { ...typography.bodyBold, color: colors.brown, marginBottom: spacing.xs },
 });

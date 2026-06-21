@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { autoUpgradeUserCategory } = require('../services/categoryService');
 
 const list = async (req, res) => {
   try {
@@ -62,6 +63,10 @@ const create = async (req, res) => {
         'UPDATE usuarios_app SET medio_pago_default_id = ? WHERE id = ?',
         [result.insertId, req.user.id]
       );
+    }
+
+    if (verificado === 1) {
+      await autoUpgradeUserCategory(req.user.id);
     }
 
     return res.status(201).json({

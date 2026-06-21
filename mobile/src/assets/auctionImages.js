@@ -8,12 +8,13 @@ const images = {
   5: require('../../assets/images/auctions/auction-5.webp'),
 };
 
-function resolveRemoteImage(url) {
+export function resolveRemoteImage(url) {
   if (!url || typeof url !== 'string') return null;
   if (url.startsWith('http')) return { uri: url };
   const path = url.startsWith('/') ? url : `/${url}`;
   return { uri: `${getApiBaseUrl()}${path}` };
 }
+
 
 export function getAuctionImageSource(auction) {
   if (!auction) return images[1];

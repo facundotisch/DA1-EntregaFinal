@@ -9,6 +9,7 @@ const {
 const { generateProvisionalPassword } = require('../utils/password');
 const { mapUserResponse, getUsuarioConCliente } = require('../utils/userContext');
 const { sendProvisionalPasswordEmail } = require('../services/emailService');
+const { autoUpgradeUserCategory } = require('../services/categoryService');
 
 const issueTokens = async (user) => {
   const payload = { id: user.id, email: user.email };
@@ -24,52 +25,98 @@ const issueTokens = async (user) => {
   return { accessToken, refreshToken };
 };
 
+const crypto = require('crypto');
+
 const register = async (req, res) => {
-  const { email, password } = req.body;
+  const { email, first_name, last_name, legal_address, country } = req.body;
+
+  const dniFrontPath = req.files?.dni_front?.[0]?.filename
+    ? `uploads/dni/${req.files.dni_front[0].filename}`
+    : null;
+  const dniBackPath = req.files?.dni_back?.[0]?.filename
+    ? `uploads/dni/${req.files.dni_back[0].filename}`
+    : null;
+
+  const conn = await db.getConnection();
 
   try {
-    const [existing] = await db.execute(
-      'SELECT id FROM usuarios_app WHERE email = ?',
+    await conn.beginTransaction();
+
+    // 1. Validar que el email no esté registrado
+    const [existing] = await conn.execute(
+      'SELECT id FROM usuarios_app WHERE email = ? FOR UPDATE',
       [email]
     );
     if (existing.length > 0) {
+      await conn.rollback();
       return res.status(409).json({ message: 'El email ya está registrado', code: 'EMAIL_EXISTS' });
     }
 
-    // Validar que la contraseña sea válida
-    if (!password || password.length < 8) {
-      return res.status(422).json({
-        message: 'La contraseña debe tener al menos 8 caracteres',
-        errors: { password: 'La contraseña debe tener al menos 8 caracteres' },
-      });
-    }
+    // 2. Resolver país y verificador
+    const [paises] = await conn.execute(
+      'SELECT numero FROM paises WHERE nombre = ? OR nombreCorto = ? LIMIT 1',
+      [country || 'Argentina', country || 'AR']
+    );
+    const numeroPais = paises[0]?.numero || 32;
 
-    if (!/\d/.test(password)) {
-      return res.status(422).json({
-        message: 'La contraseña debe contener al menos un número',
-        errors: { password: 'La contraseña debe contener al menos un número' },
-      });
-    }
+    const [verificador] = await conn.execute(
+      'SELECT identificador FROM empleados ORDER BY identificador LIMIT 1'
+    );
+    const verificadorId = verificador[0]?.identificador || 1;
 
-    const hashedPassword = await bcrypt.hash(password, 12);
+    // 3. Crear Persona
+    const documento = `PRE-${Date.now()}`.slice(0, 20);
+    const [personaResult] = await conn.execute(
+      `INSERT INTO personas (documento, nombre, apellido, direccion, estado)
+       VALUES (?, ?, ?, ?, 'activo')`,
+      [documento, first_name, last_name, legal_address]
+    );
+    const clienteId = personaResult.insertId;
 
-    const [result] = await db.execute(
-      'INSERT INTO usuarios_app (email, password, status) VALUES (?, ?, ?)',
-      [email, hashedPassword, 'pending']
+    // 4. Crear Cliente
+    await conn.execute(
+      `INSERT INTO clientes (identificador, numeroPais, admitido, categoria, verificador)
+       VALUES (?, ?, 'no', 'comun', ?)`,
+      [clienteId, numeroPais, verificadorId]
     );
 
-    const user = { id: result.insertId, email };
-    const { accessToken, refreshToken } = await issueTokens(user);
+    // 5. Crear Usuario App con password provisto o provisional aleatorio
+    const passToHash = req.body.password || (crypto.randomBytes(24).toString('hex') + '1a');
+    const hashedPassword = await bcrypt.hash(passToHash, 12);
+    const [userResult] = await conn.execute(
+      `INSERT INTO usuarios_app (email, password, cliente_id, status)
+       VALUES (?, ?, ?, 'pending')`,
+      [email, hashedPassword, clienteId]
+    );
+
+    // 6. Guardar fotos DNI
+    if (dniFrontPath) {
+      await conn.execute(
+        `INSERT INTO documentos_cliente (cliente_id, tipo, ruta)
+         VALUES (?, 'dni_frente', ?)`,
+        [clienteId, dniFrontPath]
+      );
+    }
+    if (dniBackPath) {
+      await conn.execute(
+        `INSERT INTO documentos_cliente (cliente_id, tipo, ruta)
+         VALUES (?, 'dni_dorso', ?)`,
+        [clienteId, dniBackPath]
+      );
+    }
+
+    await conn.commit();
 
     return res.status(201).json({
-      message: 'Cuenta creada correctamente. Tu identidad quedará en revisión.',
-      user: { id: user.id, email: user.email, status: 'pending' },
-      accessToken,
-      refreshToken,
+      message: 'Solicitud de registro enviada con éxito. Tu identidad quedará en revisión por la empresa de subastas.',
+      user: { id: userResult.insertId, email, status: 'pending' }
     });
   } catch (err) {
+    await conn.rollback();
     console.error('[register]', err);
     return res.status(500).json({ message: 'Error interno del servidor' });
+  } finally {
+    conn.release();
   }
 };
 
@@ -143,6 +190,7 @@ const login = async (req, res) => {
     }
 
     const { accessToken, refreshToken } = await issueTokens(user);
+    await autoUpgradeUserCategory(user.id);
     const profile = await getUsuarioConCliente(user.id);
 
     return res.json({

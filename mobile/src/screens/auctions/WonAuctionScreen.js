@@ -56,6 +56,30 @@ export function WonAuctionScreen({ route, navigation }) {
   const total = finalAmount + commission;
 
   async function handleFinish() {
+    if (!paymentMethod) {
+      showDialog({
+        title: 'Falta medio de pago',
+        message: 'Por favor, registrá o seleccioná un medio de pago para continuar.',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    // Validar moneda localmente si la subasta es en dólares
+    if (auction?.moneda === 'USD') {
+      const isUsd = paymentMethod.currency === 'USD';
+      const isCard = paymentMethod.type === 'credit_card' || paymentMethod.tipo === 'Tarjeta de crédito';
+
+      if (!isUsd && !isCard) {
+        showDialog({
+          title: 'Moneda inválida',
+          message: 'Las subastas en dólares deben ser canceladas en USD (cuenta/cheque en dólares o tarjeta de crédito internacional).',
+          variant: 'error',
+        });
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       const result = await finalizePurchase(auctionId, {
@@ -131,6 +155,14 @@ export function WonAuctionScreen({ route, navigation }) {
           <Text style={styles.sectionTitle}>Opciones de entrega</Text>
           <OptionCard title="Envío a domicilio" subtitle="Recibí la pieza en tu domicilio legal" icon="local-shipping" selected={delivery === 'envio'} onPress={() => setDelivery('envio')} />
           <OptionCard title="Retiro presencial" subtitle="Retirá en la sala de subastas" icon="storefront" selected={delivery === 'retiro'} onPress={() => setDelivery('retiro')} />
+          {delivery === 'retiro' && (
+            <View style={styles.insuranceWarning}>
+              <MaterialIcons name="warning" size={16} color={colors.ochre} />
+              <Text style={styles.insuranceWarningText}>
+                Nota: Al retirar personalmente la pieza, se perderá la cobertura del seguro contratado sobre el bien.
+              </Text>
+            </View>
+          )}
         </Surface>
 
         <Button title="Finalizar compra" onPress={handleFinish} loading={submitting} />
@@ -149,4 +181,19 @@ const styles = StyleSheet.create({
   image: { width: '100%', height: 160, borderRadius: 12, backgroundColor: colors.lavender },
   pieceTitle: { ...typography.titleSm, fontSize: 18, marginTop: spacing.xs },
   description: { ...typography.body, lineHeight: 22 },
+  insuranceWarning: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: `${colors.ochre}15`,
+    borderRadius: 8,
+    padding: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  insuranceWarningText: {
+    ...typography.captionMd,
+    color: colors.brown,
+    flex: 1,
+    lineHeight: 18,
+  },
 });

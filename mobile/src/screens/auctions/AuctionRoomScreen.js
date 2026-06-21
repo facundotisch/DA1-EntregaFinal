@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Pressable,
   Linking,
+  ScrollView,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from '../../components/ui/Button';
@@ -27,6 +28,21 @@ const STREAM_URL_FALLBACK = 'https://www.youtube.com/watch?v=live';
 
 function formatCountdown(secondsLeft) {
   if (secondsLeft <= 0) return '00:00';
+  
+  if (secondsLeft >= 86400) {
+    const d = Math.floor(secondsLeft / 86400);
+    const h = Math.floor((secondsLeft % 86400) / 3600);
+    const m = Math.floor((secondsLeft % 3600) / 60);
+    return `${d}d ${h}h ${m}m`;
+  }
+  
+  if (secondsLeft >= 3600) {
+    const h = Math.floor(secondsLeft / 3600);
+    const m = Math.floor((secondsLeft % 3600) / 60);
+    const s = secondsLeft % 60;
+    return `${h}h ${m}m ${s}s`;
+  }
+  
   const m = Math.floor(secondsLeft / 60);
   const s = secondsLeft % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
@@ -34,7 +50,7 @@ function formatCountdown(secondsLeft) {
 
 export function AuctionRoomScreen({ route, navigation }) {
   const { id } = route.params;
-  const { isGuest, openAuthEntry } = useAuth();
+  const { isGuest, openAuthEntry, user } = useAuth();
   const { showDialog } = useDialog();
   const [auction, setAuction] = useState(null);
   const [monto, setMonto] = useState('');
@@ -97,7 +113,7 @@ export function AuctionRoomScreen({ route, navigation }) {
       if (active) await loadAuction();
     })();
 
-    const unsubscribe = joinAuctionRoom(id, (payload) => {
+    const unsubscribe = joinAuctionRoom({ auctionId: id, userId: user?.id }, (payload) => {
       setAuction(payload);
       if (payload?.fecha_fin) {
         const diff = Math.max(0, Math.floor((new Date(payload.fecha_fin).getTime() - Date.now()) / 1000));
@@ -137,6 +153,33 @@ export function AuctionRoomScreen({ route, navigation }) {
       return;
     }
 
+    const base = Number(auction.precio_base) || 0;
+    const mejor = Number(auction.precio_actual) || base;
+    const cat = String(auction.categoria_codigo || '').toLowerCase();
+    const catUsr = String(user?.categoria || '').toLowerCase();
+    const isOroPlatino = cat === 'oro' || cat === 'platino' || catUsr === 'oro' || catUsr === 'platino';
+
+    // Validaciones locales según reglas de negocio
+    if (!isOroPlatino) {
+      const minBid = mejor + Math.ceil(base * 0.01);
+      const maxBid = mejor + Math.floor(base * 0.20);
+
+      if (value < minBid) {
+        setError(`Mínimo requerido: ${formatCurrency(minBid)} (oferta + 1% base)`);
+        return;
+      }
+      if (value > maxBid) {
+        setError(`Máximo permitido: ${formatCurrency(maxBid)} (oferta + 20% base)`);
+        return;
+      }
+    } else {
+      // Subastas Oro/Platino u ofertadores Oro/Platino solo requieren que sea mayor a la última oferta
+      if (value <= mejor) {
+        setError(`La oferta debe superar los ${formatCurrency(mejor)}`);
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       await placeBid(id, value, auction?.pieza_actual?.id);
@@ -149,9 +192,9 @@ export function AuctionRoomScreen({ route, navigation }) {
         buttons: [
           { text: 'Seguir pujando', style: 'outline' },
           {
-            text: 'Ver resumen',
+            text: 'Ver mis pujas',
             style: 'primary',
-            onPress: () => navigation.navigate('WonAuction', { auctionId: id, monto: value }),
+            onPress: () => navigation.navigate('Tabs', { screen: 'Activities' }),
           },
         ],
       });
@@ -219,6 +262,25 @@ export function AuctionRoomScreen({ route, navigation }) {
                 {auction.titulo}
               </Text>
               <Text style={styles.pieceMeta}>{auction.categoria}</Text>
+
+              {auction.pieza_actual?.multipieza ? (
+                <Text style={styles.multipiezaText}>
+                  📦 Ítem multipieza ({auction.pieza_actual.cantidad_piezas} piezas)
+                </Text>
+              ) : null}
+
+              {auction.pieza_actual?.es_especial ? (
+                <Text style={styles.specialBadgeText}>
+                  ✨ Ficha Especial (Arte/Diseño)
+                </Text>
+              ) : null}
+
+              {auction.pieza_actual?.duenio_actual ? (
+                <Text style={styles.ownerText}>
+                  👤 Dueño actual: {auction.pieza_actual.duenio_actual}
+                </Text>
+              ) : null}
+
               <Text style={styles.currentLabel}>Mejor oferta</Text>
               <Text style={styles.currentValue}>{formatCurrency(auction.precio_actual)}</Text>
               {auction.puja_lider ? (
@@ -228,6 +290,16 @@ export function AuctionRoomScreen({ route, navigation }) {
               ) : null}
             </View>
           </View>
+
+          {auction.pieza_actual?.es_especial && auction.pieza_actual.datos_relevantes ? (
+            <View style={styles.specialDetailsBox}>
+              <Text style={styles.specialDetailsTitle}>Ficha Técnica Especial:</Text>
+              <Text style={styles.specialDetailsBody}>{auction.pieza_actual.datos_relevantes}</Text>
+              {auction.pieza_actual.historia ? (
+                <Text style={styles.specialDetailsHistory}>Origen / Historial: {auction.pieza_actual.historia}</Text>
+              ) : null}
+            </View>
+          ) : null}
 
           <Pressable style={styles.streamLink} onPress={openStream}>
             <MaterialIcons name="live-tv" size={18} color={colors.teal} />
@@ -240,6 +312,22 @@ export function AuctionRoomScreen({ route, navigation }) {
           </Text>
         </Surface>
 
+        {auction.historial_pujas && auction.historial_pujas.length > 0 && (
+          <Surface style={styles.historyCard}>
+            <Text style={styles.sectionLabel}>Historial de Ofertas</Text>
+            <ScrollView style={styles.historyScroll} contentContainerStyle={styles.historyScrollContent} nestedScrollEnabled>
+              {auction.historial_pujas.map((p, idx) => (
+                <View key={p.id || idx} style={styles.historyRow}>
+                  <Text style={styles.historyName}>
+                    👤 {p.nombre} {p.apellido?.[0] || ''}.
+                  </Text>
+                  <Text style={styles.historyAmount}>{formatCurrency(p.monto)}</Text>
+                </View>
+              ))}
+            </ScrollView>
+          </Surface>
+        )}
+
         <Surface style={styles.bidCard}>
           <Text style={styles.sectionLabel}>Tu puja</Text>
           <View style={styles.quickRow}>
@@ -251,6 +339,7 @@ export function AuctionRoomScreen({ route, navigation }) {
                   variant="outline"
                   onPress={() => quickBid(inc)}
                   style={styles.quickBtn}
+                  disabled={submitting}
                 />
               )
             )}
@@ -262,10 +351,17 @@ export function AuctionRoomScreen({ route, navigation }) {
             keyboardType="numeric"
             error={error}
             onSubmitEditing={handleBid}
+            editable={!submitting}
           />
           <Button title="Pujar" onPress={handleBid} loading={submitting} />
         </Surface>
       </View>
+      {submitting && (
+        <View style={styles.uiLockOverlay}>
+          <ActivityIndicator size="large" color={colors.white} />
+          <Text style={styles.uiLockText}>Procesando oferta y confirmando transacción...</Text>
+        </View>
+      )}
     </ScreenLayout>
   );
 }
@@ -323,4 +419,39 @@ const styles = StyleSheet.create({
   sectionLabel: { ...typography.label, color: colors.textMuted },
   quickRow: { flexDirection: 'row', gap: spacing.xs },
   quickBtn: { flex: 1, minHeight: 40, paddingVertical: spacing.sm },
+  multipiezaText: { ...typography.captionMd, color: colors.brown, fontSize: 11, marginTop: 2, fontWeight: 'bold' },
+  specialBadgeText: { ...typography.captionMd, color: colors.teal, fontSize: 11, marginTop: 2, fontWeight: 'bold' },
+  ownerText: { ...typography.captionMd, color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  specialDetailsBox: {
+    backgroundColor: `${colors.teal}10`,
+    borderRadius: 8,
+    padding: spacing.sm,
+    marginTop: spacing.xs,
+    borderWidth: 1,
+    borderColor: `${colors.teal}22`,
+  },
+  specialDetailsTitle: { ...typography.bodyBold, color: colors.teal, fontSize: 12 },
+  specialDetailsBody: { ...typography.captionMd, color: colors.text, fontSize: 11 },
+  specialDetailsHistory: { ...typography.captionMd, color: colors.textMuted, fontSize: 10, marginTop: 2 },
+  historyCard: { gap: spacing.xs, flex: 1, maxHeight: 150 },
+  historyScroll: { maxHeight: 110 },
+  historyScrollContent: { gap: spacing.xs },
+  historyRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  historyName: { ...typography.captionMd, color: colors.text },
+  historyAmount: { ...typography.bodyBold, color: colors.brown, fontSize: 13 },
+  uiLockOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 9999,
+    gap: spacing.md,
+  },
+  uiLockText: { ...typography.bodyBold, color: colors.white, fontSize: 16, textAlign: 'center', paddingHorizontal: spacing.xl },
 });

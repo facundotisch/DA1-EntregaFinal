@@ -18,7 +18,7 @@ const finalize = async (req, res) => {
     await conn.beginTransaction();
 
     const [subastaRows] = await conn.execute(
-      'SELECT identificador, pieza_actual_id FROM subastas WHERE identificador = ?',
+      'SELECT identificador, pieza_actual_id, moneda FROM subastas WHERE identificador = ?',
       [subastaId]
     );
     if (subastaRows.length === 0) {
@@ -26,7 +26,8 @@ const finalize = async (req, res) => {
       return res.status(404).json({ message: 'Subasta no encontrada' });
     }
 
-    const resolvedItemId = itemId || subastaRows[0].pieza_actual_id;
+    const subasta = subastaRows[0];
+    const resolvedItemId = itemId || subasta.pieza_actual_id;
 
     const [itemRows] = await conn.execute(
       `SELECT ic.identificador, ic.precioBase, ic.comision, ic.producto, p.duenio
@@ -70,12 +71,27 @@ const finalize = async (req, res) => {
     }
 
     const [pm] = await conn.execute(
-      'SELECT id FROM medios_pago WHERE id = ? AND usuario_id = ? AND is_active = 1',
+      'SELECT id, tipo, currency FROM medios_pago WHERE id = ? AND usuario_id = ? AND is_active = 1',
       [medioPagoId, req.user.id]
     );
     if (pm.length === 0) {
       await conn.rollback();
       return res.status(404).json({ message: 'Medio de pago no válido' });
+    }
+
+    const paymentMethod = pm[0];
+
+    // Validar moneda para subastas en USD
+    if (subasta.moneda === 'USD') {
+      const isUsdAccountOrCheck = (paymentMethod.tipo === 'bank_account' || paymentMethod.tipo === 'certified_check') && paymentMethod.currency === 'USD';
+      const isCreditCard = paymentMethod.tipo === 'credit_card';
+
+      if (!isUsdAccountOrCheck && !isCreditCard) {
+        await conn.rollback();
+        return res.status(422).json({
+          message: 'Las subastas en dólares deben ser canceladas en USD (cuenta/cheque en USD o tarjeta de crédito).'
+        });
+      }
     }
 
     const metodoEntrega = metodo_entrega === 'retiro' ? 'retiro' : 'envio';

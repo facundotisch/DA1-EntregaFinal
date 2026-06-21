@@ -2,8 +2,9 @@ const db = require('../config/db');
 
 async function crearMultaPorImpago({ clienteId, registroId, importe, descripcion }) {
   const monto = Math.round(Number(importe) * 0.1 * 100) / 100;
-  const fechaLimite = new Date();
-  fechaLimite.setDate(fechaLimite.getDate() + 7);
+  
+  // Plazo de 72 horas para presentar fondos / abonar la multa
+  const fechaLimite = new Date(Date.now() + 72 * 60 * 60 * 1000);
 
   const [result] = await db.execute(
     `INSERT INTO multas (cliente_id, monto, descripcion, fecha_limite, registro_id)
@@ -11,12 +12,10 @@ async function crearMultaPorImpago({ clienteId, registroId, importe, descripcion
     [clienteId, monto, descripcion, fechaLimite, registroId]
   );
 
-  await db.execute(
-    `UPDATE usuarios_app SET status = 'blocked'
-     WHERE cliente_id = ?`,
-    [clienteId]
-  );
-
+  // NOTA: No bloqueamos el usuario_app a 'blocked' inmediatamente para que pueda iniciar sesión 
+  // y pagar la multa/saldo. La participación en subastas queda inhabilitada de forma 
+  // automática a través de la validación tieneMultasPendientes(clienteId).
+  
   return { id: result.insertId, monto };
 }
 
@@ -47,10 +46,11 @@ async function procesarImpagosVencidos() {
 }
 
 async function procesarMultasVencidas() {
+  // Instancia Judicial: Si pasan las 72 horas de la multa sin abonar, se bloquea por completo de todos los servicios.
   const [rows] = await db.execute(
     `SELECT DISTINCT m.cliente_id
      FROM multas m
-     WHERE m.pagada = 0 AND m.fecha_limite < CURDATE()`
+     WHERE m.pagada = 0 AND m.fecha_limite < NOW()`
   );
 
   for (const row of rows) {
@@ -58,6 +58,7 @@ async function procesarMultasVencidas() {
       `UPDATE usuarios_app SET status = 'blocked' WHERE cliente_id = ?`,
       [row.cliente_id]
     );
+    console.log(`[fines:bloqueo] Cliente ${row.cliente_id} bloqueado de todos los servicios (Instancia Judicial)`);
   }
 
   return rows.length;
